@@ -10,6 +10,20 @@
 .overlay{overflow:auto;align-items:safe center}.overlay .panel{max-height:100%;overflow:auto}
 #no-script{max-width:1080px;margin:16px auto;padding:16px 20px;border:2px solid #e6b76c;border-radius:10px;background:#392f1e;color:#fff1d2;font-size:1.05rem;line-height:1.6}
 #mapFallback{position:absolute;inset:0;display:grid;place-items:center;background:#202922;padding:12px}#mapGrid{width:min(94%,850px);aspect-ratio:17/13;display:grid;grid-template-columns:repeat(17,1fr);grid-template-rows:repeat(13,1fr);gap:2px}.map-cell{background:#303c32;border-radius:2px}.map-cell.wall{background:#53614f}.map-cell.exit{background:#d9b966}.map-cell.gate{background:#bf7853}.map-cell.player{background:#f0ce80;border:3px solid #fff1bd;border-radius:50%;z-index:1}
+
+#view{display:inline-grid;place-items:center;width:42px;height:30px;cursor:default}
+.eye{width:32px;height:22px;overflow:visible;shape-rendering:crispEdges}
+.eye-outline{fill:var(--cream)}.eye-pupil{fill:var(--ink)}
+.eye{animation:blink 4.8s infinite;transform-origin:center}
+@keyframes blink{0%,88%,94%,100%{transform:scaleY(1)}90%,92%{transform:scaleY(.12)}}
+@media(prefers-reduced-motion:reduce){.eye{animation:none}}
+#view.overhead .eye-pupil{fill:#ad507c}
+#prizeBoard{margin-top:18px}#prizeBoard h2{font-size:1.2rem;color:var(--gold)}
+.prize-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.prize-columns h3{font-size:1rem;color:var(--mint)}
+.prize-columns ul{list-style:none;padding:0;margin:0;font-size:.9rem}
+.prize-columns li{padding:5px 0;border-bottom:1px solid var(--line)}
+@media(max-width:450px){.prize-columns{gap:8px}.prize-columns ul{font-size:.75rem}}
 </style>
 <style>
 /* Pixel arcade skin */
@@ -82,7 +96,7 @@ h1{font-size:0!important;letter-spacing:0!important;text-shadow:none!important;l
 <main class="shell">
 <div class="heading"><div><svg class="mascot" viewBox="0 0 16 16" aria-hidden="true"><use href="#pixel-cat"/></svg><h1>喵喵迷宮</h1></div></div>
 <p>記住蜿蜒的走廊，找到出口。通關越快，可贏得的禮物越多。</p>
-<div class="hud"><span>時間 <b id="time">00:00</b></span><span id="view">第一人稱</span><span id="phase">等待開始</span></div>
+<div class="hud"><span>時間 <b id="time">00:00</b></span><span id="view" aria-label="視角指示"><svg class="eye" viewBox="0 0 24 16" aria-hidden="true"><path class="eye-outline" d="M1 8L5 4H8V2H16V4H19L23 8L19 12H16V14H8V12H5Z"/><path class="eye-pupil" d="M9 5H15V11H9Z"/></svg></span><span id="phase">等待開始</span></div>
 <div class="stage" id="stage">
 <canvas id="maze" aria-label="第一人稱迷宮畫面"></canvas>
 <div id="mapFallback" hidden aria-label="相容模式迷宮地圖"><div id="mapGrid"></div></div>
@@ -90,6 +104,7 @@ h1{font-size:0!important;letter-spacing:0!important;text-shadow:none!important;l
 <div class="overlay" id="finish" hidden><div class="panel"><h2>找到出口了！</h2><p id="finishText"></p><button class="primary" id="toSlots">前往拉霸機</button></div></div>
 <div class="overlay" id="slots" hidden><div class="panel"><h2>貓咪拉霸機</h2><p id="remaining"></p><div class="slots"><div class="reel"><svg viewBox="0 0 16 16"><use href="#pixel-fish"/></svg></div><div class="reel"><svg viewBox="0 0 16 16"><use href="#pixel-paw"/></svg></div><div class="reel"><svg viewBox="0 0 16 16"><use href="#pixel-gift"/></svg></div></div><button class="primary" id="spin">轉動拉霸</button><p id="prize" aria-live="polite"></p><ol class="results" id="wins"></ol><button id="again">下一位玩家</button></div></div>
 </div>
+<section id="prizeBoard" class="box" aria-label="獎品狀態"><h2>獎品一覽</h2><div class="prize-columns"><div><h3>未抽到</h3><ul id="availablePrizes"></ul></div><div><h3>已抽到</h3><ul id="claimedPrizes"></ul></div></div></section>
 <div class="status" id="status" aria-live="polite">按下「踏入迷宮」開始。</div>
 <div class="controls"><button id="restart">重新開始</button></div>
 <div class="keys-hint">↑ ↓ 移動　 A D 平移　 ← → 轉向</div>
@@ -100,44 +115,80 @@ h1{font-size:0!important;letter-spacing:0!important;text-shadow:none!important;l
 </main>
 <script>
 // Each ID represents one physical prize. Edit this list before an event.
-const PRIZES = Array.from({length:30},(_,i)=>({id:'P'+String(i+1).padStart(2,'0'),name:['貓咪貼紙','小魚吊飾','爪印書籤','貓咪便條紙','小玩偶'][i%5]}));
-const W=17,H=13;
+// Each prize represents one physical item. Replace names before an event.
+const PRIZES = ['貓咪貼紙','小魚吊飾','爪印書籤','貓咪便條紙','小貓玩偶','貓咪鑰匙圈','魚形磁鐵','爪印筆','貓咪徽章','貓咪明信片'].map((name,i)=>({id:String.fromCharCode(65+i),name}));
+const W=25,H=19;
+function shuffle(items){for(let i=items.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[items[i],items[j]]=[items[j],items[i]];}return items;}
 function makeMaze(){
  const cells=Array.from({length:H},()=>Array(W).fill('#'));
  cells[1][1]='.';
- const stack=[[1,1]];
+ const stack=[[1,1]],dirs=[[2,0],[-2,0],[0,2],[0,-2]];
  while(stack.length){
-  const [x,y]=stack[stack.length-1],options=[[2,0],[-2,0],[0,2],[0,-2]].sort(()=>Math.random()-.5);
-  const next=options.find(([dx,dy])=>x+dx>0&&x+dx<W-1&&y+dy>0&&y+dy<H-1&&cells[y+dy][x+dx]==='#');
+  const [x,y]=stack[stack.length-1];
+  const next=shuffle(dirs.slice()).find(([dx,dy])=>x+dx>0&&x+dx<W-1&&y+dy>0&&y+dy<H-1&&cells[y+dy][x+dx]==='#');
   if(!next){stack.pop();continue;}
   const [dx,dy]=next;cells[y+dy/2][x+dx/2]='.';cells[y+dy][x+dx]='.';stack.push([x+dx,y+dy]);
  }
+ // Open additional passages to create loops and alternative routes.
+ const bridges=[];
+ for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){
+  if(cells[y][x]!=='#')continue;
+  if((x%2===0&&y%2===1)||(x%2===1&&y%2===0))bridges.push([x,y]);
+ }
+ for(const [x,y] of shuffle(bridges).slice(0,Math.floor(bridges.length*.43)))cells[y][x]='.';
  cells[1][1]='S';cells[H-2][W-2]='E';
  return cells.map(row=>row.join(''));
+}
+// Temporary walls may only close a cell if all remaining passages stay connected.
+function connectedWithout(x,y){
+ const closed=new Set(gates.map(g=>g.x+','+g.y));closed.add(x+','+y);
+ const seen=new Set(['1,1']),queue=[[1,1]];
+ for(let i=0;i<queue.length;i++){
+  const [a,b]=queue[i];
+  for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+   const nx=a+dx,ny=b+dy,k=nx+','+ny;
+   if(MAP[ny]?.[nx]&&MAP[ny][nx]!=='#'&&!closed.has(k)&&!seen.has(k)){seen.add(k);queue.push([nx,ny]);}
+  }
+ }
+ let count=0;for(const row of MAP)for(const c of row)if(c!=='#')count++;
+ return seen.size===count-closed.size;
 }
 let MAP=makeMaze();
 const canvas=document.querySelector('#maze'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id), keys=new Set();
 let state='intro',isOverhead=false,px=1.5,py=1.5,angle=0,startAt=0,elapsed=0,last=0,gates=[],nextGate=0,notice='',noticeUntil=0,prizeGoal=0,wins=[],spinning=false,dragX=null,clicks=0,clickAt=0,fallbackActive=false,fallbackCells=[];
 const maxGates=4;
-const storageKey='cat-maze-prizes-v1';
+const storageKey='cat-maze-prizes-v2';
 let drawn=[];
 try{const saved=JSON.parse(localStorage.getItem(storageKey)||'[]');if(Array.isArray(saved))drawn=saved.filter(id=>PRIZES.some(p=>p.id===id));}catch{}
 function save(){try{localStorage.setItem(storageKey,JSON.stringify(drawn));}catch{message('瀏覽器無法保存獎品紀錄，請保持此頁開啟。');}}
 function message(s){notice=s;noticeUntil=performance.now()+3000;$('status').textContent=s;}
-function stock(){const n=PRIZES.filter(p=>!drawn.includes(p.id)).length;$('stock').textContent='剩餘 '+n+' / '+PRIZES.length+' 份；已抽出 '+(PRIZES.length-n)+' 份。';return n;}
+function stock(){
+ const available=PRIZES.filter(p=>!drawn.includes(p.id)),claimed=PRIZES.filter(p=>drawn.includes(p.id));
+ $('stock').textContent='剩餘 '+available.length+' / '+PRIZES.length+' 份；已抽出 '+claimed.length+' 份。';
+ for(const [id,items] of [['availablePrizes',available],['claimedPrizes',claimed]]){
+  const list=$(id);list.replaceChildren();
+  if(!items.length){const li=document.createElement('li');li.textContent='無';list.append(li);}
+  for(const p of items){const li=document.createElement('li');li.textContent=p.id+' 賞 · '+p.name;list.append(li);}
+ }
+ return available.length;
+}
+function setEye(){
+ $('view').classList.toggle('overhead',isOverhead);
+ $('view').setAttribute('aria-label',isOverhead?'俯瞰視角':'第一人稱視角');
+}
 function timeText(ms){let s=Math.floor(ms/1000);return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');}
-function reset(){if(spinning)return;state='intro';isOverhead=false;px=1.5;py=1.5;angle=0;elapsed=0;gates=[];keys.clear();clicks=0;prizeGoal=0;wins=[];['intro','finish','slots'].forEach(id=>$(id).hidden=id!=='intro');$('time').textContent='00:00';$('view').textContent=fallbackActive?'俯瞰相容模式':'第一人稱';$('phase').textContent='等待開始';message('按下「踏入迷宮」開始。');stock();}
-function begin(){if(state!=='intro')return;MAP=makeMaze();fallbackCells=[];$('mapGrid').replaceChildren();px=1.5;py=1.5;angle=MAP[1][2]==='.'?0:Math.PI/2;gates=[];state='maze';startAt=performance.now();last=startAt;nextGate=startAt+randomBetween(3500,7500);$('intro').hidden=true;$('phase').textContent='探索中';message('尋找出口。');}
-function toggle(){if(state!=='maze')return;isOverhead=!isOverhead;keys.clear();$('view').textContent=isOverhead?'俯瞰地圖':'第一人稱';message(isOverhead?'俯瞰模式：再次切換可返回走廊。':'回到第一人稱。');}
+function reset(){if(spinning)return;state='intro';$('prizeBoard').hidden=false;isOverhead=false;px=1.5;py=1.5;angle=0;elapsed=0;gates=[];keys.clear();clicks=0;prizeGoal=0;wins=[];['intro','finish','slots'].forEach(id=>$(id).hidden=id!=='intro');$('time').textContent='00:00';setEye();$('phase').textContent='等待開始';message('按下「踏入迷宮」開始。');stock();}
+function begin(){if(state!=='intro')return;MAP=makeMaze();$('prizeBoard').hidden=true;fallbackCells=[];$('mapGrid').replaceChildren();px=1.5;py=1.5;angle=MAP[1][2]==='.'?0:Math.PI/2;gates=[];state='maze';startAt=performance.now();last=startAt;nextGate=startAt+randomBetween(3500,7500);$('intro').hidden=true;$('phase').textContent='探索中';message('尋找出口。');}
+function toggle(){if(state!=='maze')return;isOverhead=!isOverhead;keys.clear();setEye();}
 function randomBetween(min,max){return min+Math.random()*(max-min);}
 function isGate(x,y){return gates.some(g=>g.x===x&&g.y===y);}
 function blocked(x,y){let a=Math.floor(x),b=Math.floor(y);return !MAP[b]||!MAP[b][a]||MAP[b][a]==='#'||isGate(a,b);}
 function canMove(x,y){const r=.19;return !blocked(x-r,y-r)&&!blocked(x+r,y-r)&&!blocked(x-r,y+r)&&!blocked(x+r,y+r);}
-function won(){if(state!=='maze')return;state='finish';gates=[];keys.clear();elapsed=performance.now()-startAt;prizeGoal=elapsed<=30000?10:elapsed<=45000?8:elapsed<=60000?6:elapsed<=90000?4:2;isOverhead=false;$('finishText').textContent='通關時間 '+timeText(elapsed)+'，可贏得 '+prizeGoal+' 份禮物。';$('finish').hidden=false;$('phase').textContent='已通關';$('view').textContent='第一人稱';}
+function won(){if(state!=='maze')return;state='finish';gates=[];keys.clear();elapsed=performance.now()-startAt;prizeGoal=elapsed<=30000?10:elapsed<=45000?8:elapsed<=60000?6:elapsed<=90000?4:2;isOverhead=false;$('finishText').textContent='通關時間 '+timeText(elapsed)+'，可贏得 '+prizeGoal+' 份禮物。';$('finish').hidden=false;$('phase').textContent='已通關';setEye();}
 function update(now,dt){if(state!=='maze')return;elapsed=now-startAt;$('time').textContent=timeText(elapsed);
 gates=gates.filter(g=>now<g.until);
-if(gates.length<maxGates&&now>=nextGate){let choices=[];for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){if(MAP[y][x]!=='.'||isGate(x,y)||Math.hypot(x+.5-px,y+.5-py)<2)continue;let degree=(MAP[y-1][x]!=='#')+(MAP[y+1][x]!=='#')+(MAP[y][x-1]!=='#')+(MAP[y][x+1]!=='#');if(degree>=2)choices.push([x,y]);}if(choices.length){let [x,y]=choices[Math.floor(Math.random()*choices.length)];gates.push({x,y,until:now+randomBetween(11000,24000)});}nextGate=now+randomBetween(4500,8500);}
+if(gates.length<maxGates&&now>=nextGate){let choices=[];for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){if(MAP[y][x]!=='.'||isGate(x,y)||Math.hypot(x+.5-px,y+.5-py)<2)continue;let degree=(MAP[y-1][x]!=='#')+(MAP[y+1][x]!=='#')+(MAP[y][x-1]!=='#')+(MAP[y][x+1]!=='#');if(degree>=2)choices.push([x,y]);}const choice=shuffle(choices).find(([x,y])=>connectedWithout(x,y));if(choice){let [x,y]=choice;gates.push({x,y,until:now+randomBetween(11000,24000)});}nextGate=now+randomBetween(4500,8500);}
 let turn=(keys.has('ArrowRight')?1:0)-(keys.has('ArrowLeft')?1:0);angle+=turn*2.1*dt;
 let f=(keys.has('ArrowUp')||keys.has('w')?1:0)-(keys.has('ArrowDown')||keys.has('s')?1:0),s=(keys.has('d')?1:0)-(keys.has('a')?1:0);let norm=Math.hypot(f,s)||1;let dx=(Math.cos(angle)*f-Math.sin(angle)*s)*2.7*dt/norm,dy=(Math.sin(angle)*f+Math.cos(angle)*s)*2.7*dt/norm;
 if(canMove(px+dx,py))px+=dx;if(canMove(px,py+dy))py+=dy;if(MAP[Math.floor(py)]?.[Math.floor(px)]==='E')won();}
@@ -166,8 +217,8 @@ sprite(W-1.5,H-1.5,'exit');
 // A subtle vignette gives the corridor depth.
 ctx.fillStyle='#fff0cf';ctx.fillRect(Math.floor(w/2)-2,Math.floor(horizon),5,1);ctx.fillRect(Math.floor(w/2),Math.floor(horizon)-2,1,5);}
 function renderMap(w,h){ctx.fillStyle='#202922';ctx.fillRect(0,0,w,h);let size=Math.min((w-24)/W,(h-24)/H),ox=(w-W*size)/2,oy=(h-H*size)/2;for(let y=0;y<H;y++)for(let x=0;x<W;x++){ctx.fillStyle=MAP[y][x]==='#'?'#53614f':MAP[y][x]==='E'?'#d9b966':'#303c32';ctx.fillRect(ox+x*size,oy+y*size,size-1,size-1);}for(const gate of gates){ctx.fillStyle='#bf7853';ctx.fillRect(ox+gate.x*size,oy+gate.y*size,size,size);}let x=ox+px*size,y=oy+py*size;ctx.fillStyle='#f0ce80';ctx.beginPath();ctx.arc(x,y,size*.28,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#f0ce80';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+Math.cos(angle)*size*.7,y+Math.sin(angle)*size*.7);ctx.stroke();}
-function renderFallback(){if(!fallbackCells.length){let grid=$('mapGrid');grid.style.gridTemplateColumns='repeat('+W+',1fr)';grid.style.gridTemplateRows='repeat('+H+',1fr)';for(let y=0;y<H;y++)for(let x=0;x<W;x++){let cell=document.createElement('div');cell.className='map-cell'+(MAP[y][x]==='#'?' wall':'')+(MAP[y][x]==='E'?' exit':'');grid.append(cell);fallbackCells.push(cell);}}for(let i=0;i<fallbackCells.length;i++)fallbackCells[i].classList.remove('player','gate');for(const gate of gates)fallbackCells[gate.y*W+gate.x].classList.add('gate');let x=Math.max(0,Math.min(W-1,Math.floor(px))),y=Math.max(0,Math.min(H-1,Math.floor(py)));fallbackCells[y*W+x].classList.add('player');}
-function useFallback(err){if(fallbackActive)return;fallbackActive=true;canvas.style.display='none';$('mapFallback').hidden=false;$('view').textContent='俯瞰相容模式';message('已切換相容地圖模式。方向鍵仍可操作。');renderFallback();}
+function renderFallback(){if(!fallbackCells.length){let grid=$('mapGrid');grid.style.aspectRatio=W+'/'+H;grid.style.gridTemplateColumns='repeat('+W+',1fr)';grid.style.gridTemplateRows='repeat('+H+',1fr)';for(let y=0;y<H;y++)for(let x=0;x<W;x++){let cell=document.createElement('div');cell.className='map-cell'+(MAP[y][x]==='#'?' wall':'')+(MAP[y][x]==='E'?' exit':'');grid.append(cell);fallbackCells.push(cell);}}for(let i=0;i<fallbackCells.length;i++)fallbackCells[i].classList.remove('player','gate');for(const gate of gates)fallbackCells[gate.y*W+gate.x].classList.add('gate');let x=Math.max(0,Math.min(W-1,Math.floor(px))),y=Math.max(0,Math.min(H-1,Math.floor(py)));fallbackCells[y*W+x].classList.add('player');}
+function useFallback(err){if(fallbackActive)return;fallbackActive=true;canvas.style.display='none';$('mapFallback').hidden=false;isOverhead=true;setEye();message('已切換相容地圖模式。方向鍵仍可操作。');renderFallback();}
 function frame(now){let dt=Math.min(.05,(now-last)/1000||0);last=now;try{update(now,dt);let w=Math.max(1,Math.floor(canvas.clientWidth/3)),h=Math.max(1,Math.floor(canvas.clientHeight/3));if(fallbackActive)renderFallback();else{if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}ctx.imageSmoothingEnabled=false;if(isOverhead&&state==='maze')renderMap(w,h);else render3d(w,h);}}catch(err){useFallback(err);}requestAnimationFrame(frame);}
 function refreshSlots(){let left=prizeGoal-wins.length,n=stock();$('remaining').textContent='還可贏得 '+left+' 份 · 獎品庫存 '+n+' 份';$('spin').disabled=spinning||left<=0||n===0;$('again').disabled=spinning;}
 function reelIcon(el,icon){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),use=document.createElementNS(ns,'use');svg.setAttribute('viewBox','0 0 16 16');svg.setAttribute('aria-hidden','true');use.setAttribute('href','#pixel-'+icon);svg.append(use);el.replaceChildren(svg);}
